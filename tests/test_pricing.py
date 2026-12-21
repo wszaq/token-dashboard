@@ -32,6 +32,13 @@ class CostTests(unittest.TestCase):
         self.assertAlmostEqual(c["usd"], 0.20, places=4)
         self.assertFalse(c["estimated"])
 
+    def test_current_models_are_listed(self):
+        want = {"claude-opus-5-6": 4.00, "claude-sonnet-5-6": 2.00, "claude-haiku-5-5": 0.10, "claude-fable-5-2": 8.00}
+        for model, usd in want.items():
+            c = cost_for(model, self._u(input_tokens=1_000_000), self.p)
+            self.assertAlmostEqual(c["usd"], usd, places=4)
+            self.assertFalse(c["estimated"])
+
     def test_unknown_opus_falls_back(self):
         c = cost_for("claude-opus-9-9-experimental", self._u(input_tokens=1_000_000), self.p)
         self.assertAlmostEqual(c["usd"], 15.00, places=4)
