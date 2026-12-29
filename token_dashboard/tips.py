@@ -6,6 +6,13 @@ from datetime import datetime, timedelta
 from typing import List, Optional
 
 from .db import connect
+from .pricing import PRICING_JSON, cost_for, load_pricing
+
+SONNET = "claude-sonnet-5-6"  # the model that the right-size tip compares with
+USAGE_FIELDS = (
+    "input_tokens", "output_tokens", "cache_read_tokens",
+    "cache_create_5m_tokens", "cache_create_1h_tokens",
+)
 
 
 def _iso_days_ago(today_iso: str, n: int) -> str:
@@ -105,24 +112,30 @@ def repeated_target_tips(db_path, today_iso: Optional[str] = None) -> List[dict]
     return out
 
 
-def right_size_tips(db_path, today_iso: Optional[str] = None) -> List[dict]:
+def right_size_tips(db_path, today_iso: Optional[str] = None, pricing: Optional[dict] = None) -> List[dict]:
     today_iso = today_iso or datetime.utcnow().isoformat()
     since = _iso_days_ago(today_iso, 7)
     sql = """
-      SELECT COUNT(*) AS n,
-             SUM(input_tokens+cache_create_5m_tokens+cache_create_1h_tokens) AS in_tok,
-             SUM(output_tokens) AS out_tok
+      SELECT model, COUNT(*) AS n,
+             SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens,
+             SUM(cache_read_tokens) AS cache_read_tokens,
+             SUM(cache_create_5m_tokens) AS cache_create_5m_tokens,
+             SUM(cache_create_1h_tokens) AS cache_create_1h_tokens
         FROM messages
        WHERE type='assistant' AND model LIKE '%opus%'
          AND output_tokens < 500 AND is_sidechain = 0
          AND timestamp >= ?
+       GROUP BY model
     """
     with connect(db_path) as c:
-        row = c.execute(sql, (since,)).fetchone()
-    if not row or (row["n"] or 0) < 10:
+        rows = [dict(r) for r in c.execute(sql, (since,))]
+    turns = sum(r["n"] for r in rows)
+    if turns < 10:
         return []
-    api_opus   = ((row["in_tok"] or 0) * 15 + (row["out_tok"] or 0) * 75) / 1_000_000
-    api_sonnet = ((row["in_tok"] or 0) *  3 + (row["out_tok"] or 0) * 15) / 1_000_000
+    pricing = pricing or load_pricing(PRICING_JSON)
+    usages = [(r["model"], {k: r[k] or 0 for k in USAGE_FIELDS}) for r in rows]
+    api_opus   = sum(cost_for(model, usage, pricing)["usd"] for model, usage in usages)
+    api_sonnet = sum(cost_for(SONNET, usage, pricing)["usd"] for _, usage in usages)
     savings = api_opus - api_sonnet
     if savings < 1.0:
         return []
@@ -131,7 +144,7 @@ def right_size_tips(db_path, today_iso: Optional[str] = None) -> List[dict]:
         return []
     return [{
         "key": key, "category": "right-size",
-        "title": f"{row['n']} short Opus turns might fit on Sonnet",
+        "title": f"{turns} short Opus turns might fit on Sonnet",
         "body": f"Opus turns under 500 output tokens cost ~${api_opus:.2f} in the last 7 days. Sonnet would have cost ~${api_sonnet:.2f} (savings ~${savings:.2f}).",
         "scope": "opus-short-turns-7d",
     }]
@@ -177,10 +190,10 @@ def outlier_tips(db_path, today_iso: Optional[str] = None) -> List[dict]:
     return out
 
 
-def all_tips(db_path, today_iso: Optional[str] = None) -> List[dict]:
+def all_tips(db_path, today_iso: Optional[str] = None, pricing: Optional[dict] = None) -> List[dict]:
     return [
         *cache_discipline_tips(db_path, today_iso),
         *repeated_target_tips(db_path, today_iso),
-        *right_size_tips(db_path, today_iso),
+        *right_size_tips(db_path, today_iso, pricing),
         *outlier_tips(db_path, today_iso),
     ]

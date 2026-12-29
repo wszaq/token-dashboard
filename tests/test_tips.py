@@ -3,6 +3,7 @@ import tempfile
 import unittest
 
 from token_dashboard.db import init_db, connect
+from token_dashboard.pricing import PRICING_JSON, load_pricing
 from token_dashboard.tips import (
     cache_discipline_tips, repeated_target_tips, right_size_tips,
     outlier_tips, all_tips, dismiss_tip,
@@ -69,6 +70,28 @@ class RightSizeTests(unittest.TestCase):
             c.commit()
         tips = right_size_tips(self.db, today_iso="2026-04-19T00:00:00")
         self.assertTrue(any(t["category"] == "right-size" for t in tips))
+
+    def _short_turns(self, model):
+        with connect(self.db) as c:
+            for i in range(10):
+                c.execute("INSERT INTO messages (uuid, session_id, project_slug, type, timestamp, model, input_tokens, output_tokens, cache_read_tokens, cache_create_5m_tokens, cache_create_1h_tokens, is_sidechain) VALUES (?, 's','p','assistant','2026-04-18T00:00:00Z',?, 1000000, 0, 0, 0, 0, 0)", (f"{model}{i}", model))
+            c.commit()
+
+    def test_uses_the_price_of_each_model(self):
+        self._short_turns("claude-opus-5-6")
+        self._short_turns("claude-opus-5")
+        body = right_size_tips(self.db, today_iso="2026-04-19T00:00:00")[0]["body"]
+        # 10M input tokens at $4 and 10M at $5, against 20M at $2 on Sonnet
+        self.assertIn("cost ~$90.00", body)
+        self.assertIn("would have cost ~$40.00", body)
+        self.assertIn("savings ~$50.00", body)
+
+    def test_follows_an_edited_price_table(self):
+        self._short_turns("claude-opus-5-6")
+        pricing = load_pricing(PRICING_JSON)
+        pricing["models"]["claude-opus-5-6"]["input"] = 7.00
+        body = right_size_tips(self.db, today_iso="2026-04-19T00:00:00", pricing=pricing)[0]["body"]
+        self.assertIn("cost ~$70.00", body)
 
 
 class OutlierTests(unittest.TestCase):
