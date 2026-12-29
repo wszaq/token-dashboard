@@ -118,7 +118,7 @@ Prices and plan labels live in `pricing.json`.
 ## Status
 
 The project is a working codebase. It has seven UI tabs.
-The test suite has 74 tests. Run them with `python3 -m unittest discover tests`.
+The test suite has 77 tests. Run them with `python3 -m unittest discover tests`.
 All tests passed on macOS with Python 3.14 in the release check on 2026-10-10.
 Other operating systems and Python versions need separate checks.
 
